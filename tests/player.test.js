@@ -16,7 +16,7 @@ test("player uses local scripts, styles and SVGs", () => {
   }
 })
 
-function player() {
+function player(review) {
   function element() {
     return {
       style: {}, children: [],
@@ -42,7 +42,7 @@ function player() {
   nodes.bar = element()
   nodes.bar.clientHeight = 380
   document.querySelector(".thumb").parentElement = nodes.bar
-  return connect(nodes, document)
+  return connect(nodes, document, review)
 }
 
 test("one highlighted row agrees with title, duration and progress", () => {
@@ -73,7 +73,7 @@ const pointer = { pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0
   clientY: 100, clientX: 110, preventDefault() {} }
 
 // Run both scripts in separate contexts and serialize messages like the IINA bridge.
-function connect(ui, document) {
+function connect(ui, document, review) {
   const events = {}, host = {}, web = {}
   const p = {
     "playlist-pos": 6, "time-pos": 300, duration: 372, pause: true, mute: false,
@@ -91,6 +91,7 @@ function connect(ui, document) {
   }
   const copy = data => JSON.parse(JSON.stringify(data))
   const iina = {
+    file: review?.file,
     event: { on(name, fn) { events[name] = fn } },
     mpv: { getFlag: key => p[key], getNumber: key => p[key], getNative: key => p[key] },
     playlist: {
@@ -118,7 +119,8 @@ function connect(ui, document) {
       }
     }
   }
-  vm.runInNewContext(read("main.js"), { iina, Date: { now: () => now } })
+  const source = review ? require("../scripts/package")()["main.js"] : read("main.js")
+  vm.runInNewContext(source, { iina, Uint8Array, Date: { now: () => now } })
   events["iina.file-loaded"]()
   vm.runInNewContext(read("player.js"), {
     document, ResizeObserver: class { observe() {} },
@@ -350,4 +352,51 @@ test("numbering continues after 09 without removing meaningful leading numbers",
   ui.sync()
   assert.deepEqual(ui.rows.map(row => row.children[0].textContent),
     ["Nine", "Ten", "Eleven", "99 Red Balloons", "1984"])
+})
+
+test("review package preloads FLAC metadata and reuses one cover until the playlist changes", () => {
+  const { flac, picture, comments } = require("./flac-fixture")
+  const image = Buffer.from([255,216,255,224,0,255,217])
+  const entries = Array.from({ length: 6 }, (_, id) => ({ id, filename: "/mock/" + id + ".flac" }))
+  const sources = new Map(entries.map(({ id, filename }) => [filename,
+    flac((60 + id) * 44100, comments("ALBUM=Suite", "TITLE=Piece " + id, "ALBUMARTIST=Band"),
+      picture(3, "image/jpeg", image))]))
+  const opens = []
+  let closes = 0
+  const ui = player({ file: { handle(path, mode) {
+    opens.push([path, mode])
+    const data = sources.get(path)
+    let pos
+    return {
+      seekTo(value) { pos = value },
+      read(length) { return data.subarray(pos, pos + length) },
+      close() { closes++ }
+    }
+  } } })
+  ui.p.playlist = entries
+  ui.change(0)
+  ui.sync()
+  assert.equal(opens.length, 4)
+  ui.sync()
+  assert.equal(ui.rows[5].children[0].textContent, "Piece 5")
+  assert.equal(ui.rows[5].children[1].textContent, "1:05")
+  assert.equal(ui.rows[0].children[1].textContent, "6:12")
+  assert.equal(ui[".art img"].src, "data:image/jpeg;base64," + image.toString("base64"))
+  ui.change(1)
+  ui.sync()
+  assert.equal(ui.h2.textContent, "Suite")
+  assert.equal(ui[".collection .artist"].textContent, "Band")
+  assert.equal(opens.length, 7)
+  assert.equal(closes, opens.length)
+  assert.ok(opens.every(([path, mode]) => sources.has(path) && mode === "read"))
+  ui.p.playlist = [entries[1], { id: 9, filename: "/mock/unreadable.flac" }]
+  ui.change(0)
+  ui.sync()
+  assert.equal(ui[".art img"].src, "assets/icons/folder.svg")
+  assert.equal(closes, opens.length)
+  ui.close()
+  ui.p.playlist = entries
+  ui.change(0)
+  ui.sync()
+  assert.equal(opens.length, 8)
 })

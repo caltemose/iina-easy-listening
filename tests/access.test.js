@@ -1,0 +1,68 @@
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const createReader = require("../plugin/metadata/access")
+const readFlac = require("../plugin/metadata/flac")
+const { flac, picture, comments } = require("./flac-fixture")
+const snapshot = require("../scripts/package")
+const development = require("../plugin/Info.json")
+
+function fakeReader(filename, bytes) {
+  const item = { filename, id: 5 }
+  const key = JSON.stringify([item.id, filename])
+  const calls = []
+  const read = createReader({
+    mpv: { getNative(name) { assert.equal(name, "playlist"); return [item] } },
+    file: { handle(path, mode) {
+      calls.push([path, mode])
+      let offset
+      return {
+        seekTo(value) { offset = value },
+        read(length) { return bytes.subarray(offset, offset + length) },
+        close() { calls.push("closed") }
+      }
+    } }
+  }, readFlac)
+  return { read, key, calls, item }
+}
+
+test("no opens for remote, relative, traversal, non-FLAC or replaced entries", () => {
+  for (const path of ["https://example.invalid/a.flac", "file:///a.flac", "a.flac",
+    "/test/../a.flac", "/test/a.mp3", "/test/a.flac\0.flac", "//server/a.flac"]) {
+    const { read, key, calls } = fakeReader(path)
+    assert.equal(read(0, key, true), null)
+    assert.deepEqual(calls, [])
+  }
+  const { read, key, calls, item } = fakeReader("/test/a.flac")
+  assert.equal(read(1, key, false), null)
+  item.filename = "/test/b.flac"
+  assert.equal(read(0, key, false), null)
+  assert.deepEqual(calls, [])
+})
+
+test("a fresh read-only handle is closed on successful, short and failed reads", () => {
+  const image = Buffer.from([255,216,255,224,0,255,217])
+  const bytes = flac(44100, comments("TITLE=Sample"), picture(3, "image/jpeg", image))
+  for (const input of [bytes, bytes.subarray(0, 8), undefined]) {
+    const path = "/test/track.FLAC"
+    const { read, key, calls } = fakeReader(path, input)
+    const result = read(0, key, true)
+    if (input === bytes) {
+      assert.equal(result.image, "data:image/jpeg;base64," + image.toString("base64"))
+      assert.equal(result.tags.title, "Sample")
+    } else assert.equal(result, null)
+    assert.deepEqual(calls, [[path, "read"], "closed"])
+  }
+})
+
+test("review bundle restricts manifest and privileged API use", () => {
+  const files = snapshot()
+  const manifest = JSON.parse(files["Info.json"])
+  assert.deepEqual(development.permissions, [])
+  assert.deepEqual(manifest.permissions, ["file-system"])
+  assert.notEqual(manifest.identifier, development.identifier)
+  assert.equal(Object.keys(files).length, 14)
+  const code = [files["main.js"], files["player.js"], files["player.html"]].join("\n")
+  assert.equal(code.match(/\biina\.file\b(?!-loaded)/g)?.length, 1)
+  assert.match(code, /iina\.file\.handle\(path, "read"\)/)
+  assert.doesNotMatch(code, /\b(?:utils|http(?!-equiv)|ws|fetch|XMLHttpRequest|WebSocket|localStorage|indexedDB|eval)\b|require\s*\(|mpv\.(?:command|set)\b|handle\.(?:write|readToEnd)\b/)
+})

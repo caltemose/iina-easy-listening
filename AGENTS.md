@@ -7,6 +7,7 @@
 - Do not request elevated execution without discussing the exact need, scope and alternatives with the user first. Wait for explicit agreement before requesting an exception.
 - Do not use desktop or browser automation, inspect windows, record the screen or audio, or launch, control or quit GUI applications.
 - Do not change system or application preferences, permissions, sandbox configuration or installed plugin links. The user manages these.
+- The user-approved runtime exception is limited to the separately packaged plugin when the user runs it in IINA. Its media access module may open current local playlist FLAC entries read-only for bounded metadata and embedded artwork reads. No directory scans, external programs, network requests, persistent metadata or media writes. Keep the linked development manifest permission-free. This does not expand agent access or authorize running IINA.
 - Public documentation and upstream source may be consulted through web search. Keep private project content, paths and media details out of queries.
 
 ## Workflow

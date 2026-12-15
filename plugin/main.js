@@ -13,6 +13,18 @@ let catalog = null
 let lastScan = 0
 const known = new Map()
 let collectionInfo = null
+// Only the reviewed package defines this reader. The linked copy stays inert.
+const readEntry = typeof readPlaylistFlac === "function" ? readPlaylistFlac : null
+let pending = false
+let artwork = ""
+let artVersion = 0
+
+function setArtwork(image) {
+  if (image !== artwork) {
+    artwork = image
+    artVersion++
+  }
+}
 
 function deactivate() {
   if (active && audioWindow.isOpen()) audioWindow.close()
@@ -20,6 +32,8 @@ function deactivate() {
   catalog = null
   known.clear()
   collectionInfo = null
+  pending = false
+  setArtwork("")
 }
 
 // Use only the names and tags already supplied by the current player.
@@ -98,7 +112,54 @@ function displayTitle(item, collection, numbered) {
   return raw.replace(/^.+? - .+? - \d{1,3}(?:[.)_-]|\s+-)?\s+(?=\S)/, "")
 }
 
-function scan() {
+function playlistKeys(entries) {
+  return entries.map(item => JSON.stringify([item.id, item.filename]))
+}
+
+function sameKeys(left, right) {
+  return left.length === right.length && left.every((id, index) => id === right[index])
+}
+
+// Yield between small batches using the existing window heartbeat. No file
+// handles survive a call, and no work is scheduled by webview-supplied paths.
+function enrich(entries, ids) {
+  let remaining = 4
+  pending = false
+  for (let index = 0; index < entries.length; index++) {
+    const item = entries[index]
+    const key = ids[index]
+    const info = known.get(key)
+    if (info.checked || !/\.flac$/i.test(item.filename)) continue
+    if (remaining === 0) {
+      pending = true
+      break
+    }
+    remaining--
+    const result = readEntry(index, key, false)
+    info.checked = true
+    if (!result) continue
+    info.tags = result.tags
+    info.hasCover = result.hasCover
+    if (!info.duration) info.duration = result.duration
+  }
+  const records = ids.map(id => known.get(id))
+  const first = records[0].tags
+  const commonAlbum = first && (records.length === 1 ||
+    (first.album && records.every(row => row.tags?.album === first.album)))
+  if (!pending && commonAlbum && !artwork) {
+    const index = records.findIndex(row => row.hasCover && !row.coverFailed)
+    if (index >= 0) {
+      const image = readEntry(index, ids[index], true)?.image
+      if (image) setArtwork(image)
+      else {
+        records[index].coverFailed = true
+        pending = records.some(row => row.hasCover && !row.coverFailed)
+      }
+    }
+  }
+}
+
+function scan(loadMetadata = false) {
   const entries = mpv.getNative("playlist")
   if (!Array.isArray(entries) || !entries.length) return false
   const current = mpv.getNumber("playlist-pos")
@@ -111,21 +172,50 @@ function scan() {
     if (typeof metadata[key] === "string") tags[key.toLowerCase()] = metadata[key].trim()
   }
 
-  const ids = entries.map(item => JSON.stringify([item.id, item.filename]))
+  const ids = playlistKeys(entries)
   const live = new Set(ids)
   for (const id of known.keys()) if (!live.has(id)) known.delete(id)
+  for (const id of ids) if (!known.has(id)) known.set(id, {})
+  const changed = !catalog || !sameKeys(ids, catalog.ids)
+  if (changed) {
+    pending = !!readEntry
+    setArtwork("")
+  }
+  if (readEntry && loadMetadata && pending) {
+    enrich(entries, ids)
+    const latest = mpv.getNative("playlist")
+    if (!Array.isArray(latest) || !sameKeys(ids, playlistKeys(latest)) ||
+        current !== mpv.getNumber("playlist-pos") || !active || !audioWindow.isOpen()) {
+      setArtwork("")
+      catalog = null
+      return false
+    }
+  }
   const duration = mpv.getNumber("duration")
   const collection = collectionFor(entries, tags, ids[0])
+  const first = known.get(ids[0]).tags
+  if (first?.album && ids.every(id => known.get(id).tags?.album === first.album) &&
+      !entries[0]["playlist-path"]) {
+    collection.title = first.album
+    const credit = albumArtist(first)
+    if (credit) collection.artist = ids.every(id => {
+      const fields = known.get(id).tags
+      return !compilation(fields, albumArtist(fields)) && albumArtist(fields) === credit
+    }) ? credit : ""
+  }
   const prefixes = entries.map(item => trackPrefix(item.title || basename(item.filename)))
   const numbers = prefixes.map(match => Number(match?.[1]))
   const numbered = numbers.map((number, i) => prefixes[i] && (
     /^0\d/.test(prefixes[i][1]) || numbers[i - 1] === number - 1 || numbers[i + 1] === number + 1
   ))
-  const tagged = trackPrefix(tags.title || "")
-  const title = tagged && numbered[current] && Number(tagged[1]) === numbers[current]
-    ? tags.title.slice(tagged[0].length) : tags.title
+  function cleanTag(value, index) {
+    const tagged = trackPrefix(value || "")
+    return tagged && numbered[index] && Number(tagged[1]) === numbers[index]
+      ? value.slice(tagged[0].length) : value
+  }
+  const title = cleanTag(tags.title, current)
   const tracks = entries.map((item, index) => {
-    const info = known.get(ids[index]) || {}
+    const info = known.get(ids[index])
     // Freeze row labels on first display. Richer tags go in Now Playing.
     if (!info.title) {
       info.title = (index === current && title) || displayTitle(item, collection, numbered[index]) || "Track " + (index + 1)
@@ -133,7 +223,7 @@ function scan() {
     }
     if (index === current && Number.isFinite(duration) && duration > 0) info.duration = duration
     return {
-      title: info.title,
+      title: cleanTag(info.tags?.title, index) || info.title,
       duration: info.duration || (Number.isFinite(item.duration) && item.duration > 0 ? item.duration : null)
     }
   })
@@ -143,7 +233,7 @@ function scan() {
     title: title || tracks[current].title, artist: tags.artist || collection.artist, tracks
   }
   const json = JSON.stringify(data)
-  if (!catalog || catalog.json !== json || catalog.ids.some((key, i) => key !== ids[i])) {
+  if (changed || catalog.json !== json) {
     revision++
     // IINA 1.5.2 embeds messages in a JavaScript template literal. Encode
     // arbitrary titles before crossing that bridge, including $ and backticks.
@@ -155,9 +245,9 @@ function scan() {
 
 function sync(request) {
   if (!active || !audioWindow.isOpen()) return
-  if (!catalog || Date.now() - lastScan >= 1500 ||
+  if (!catalog || pending || Date.now() - lastScan >= 1500 ||
       catalog.current !== mpv.getNumber("playlist-pos")) {
-    if (!isAudio(mpv.getNative("track-list")) || !scan()) return
+    if (!isAudio(mpv.getNative("track-list")) || !scan(true)) return
   }
   const elapsed = mpv.getNumber("time-pos")
   const state = {
@@ -167,6 +257,10 @@ function sync(request) {
     muted: mpv.getFlag("mute")
   }
   if (!request || request.revision !== revision) state.catalog = catalog.encoded
+  if (!request || request.artVersion !== artVersion) {
+    state.artVersion = artVersion
+    state.image = artwork
+  }
   audioWindow.postMessage("state", state)
 }
 
@@ -213,7 +307,7 @@ event.on("iina.file-loaded", () => {
     return
   }
 
-  catalog = null
+  lastScan = 0
   // Keep the same window across tracks. Respect manual dismissal.
   if (active) return
   active = true

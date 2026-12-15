@@ -160,8 +160,23 @@ bar.addEventListener("pointermove", event => {
   if (bar.hasPointerCapture(event.pointerId)) scrollToPointer(event)
 })
 
+const art = find(".art img")
+let artVersion = 0
+function showCover(image) {
+  const valid = image && /^data:image\/(jpeg|png);base64,/.test(image)
+  art.className = valid ? "cover" : ""
+  art.src = valid ? image : "assets/icons/folder.svg"
+}
+art.addEventListener("error", () => {
+  if (art.className === "cover") showCover("")
+})
+
 iina.onMessage("state", state => {
   if (state.revision < revision) return
+  if (state.artVersion > artVersion) {
+    artVersion = state.artVersion
+    showCover(state.image)
+  }
   if (state.catalog) {
     updateCatalog(JSON.parse(decodeURIComponent(state.catalog)))
     revision = state.revision
@@ -180,7 +195,7 @@ iina.onMessage("state", state => {
 })
 
 function sync() {
-  if (!document.hidden) iina.postMessage("sync", { revision })
+  if (!document.hidden) iina.postMessage("sync", { revision, artVersion })
 }
 document.addEventListener("visibilitychange", sync)
 sync()

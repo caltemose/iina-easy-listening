@@ -19,6 +19,10 @@ The user confirmed playback, previous/next, mute, seeking and the original album
 
 Keep track labels stable while the current-track header follows live tags. Investigate obtaining complete titles, durations and artwork at load time within the project's access boundaries. Unknown durations appear as —:— until playback provides them.
 
+### 3B. Read collection metadata
+
+See [Phase 3B](PHASE-3B.md) for the access decision, reader options and acceptance checks. Keep the existing player functional when metadata is unavailable.
+
 ## Later discussion
 
 Opening another album or folder in a new IINA window can leave both playing. Discuss whether starting the new collection should stop the previous audio player, how to handle intentionally independent windows and how to preserve native video behavior. No cross-window playback change is planned yet.
