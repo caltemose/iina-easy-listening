@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audio</title>
+  <link rel="stylesheet" href="player.css">
+  <script defer src="player.js"></script>
+</head>
+<body>
+  <main>
+    <section class="collection" aria-label="Collection">
+      <div class="art"><img src="assets/icons/folder.svg" alt=""></div>
+      <h2></h2>
+      <p class="artist"></p>
+    </section>
+    <section class="player" aria-label="Player">
+      <header>
+        <h1></h1>
+        <p class="artist"></p>
+      </header>
+      <div class="controls" role="group" aria-label="Playback">
+        <button id="previous" class="transport"><img src="assets/icons/previous.svg" alt="Previous"></button>
+        <button id="play" class="transport"><img src="assets/icons/play.svg" alt="Play"></button>
+        <button id="next" class="transport"><img src="assets/icons/next.svg" alt="Next"></button>
+        <div class="timeline">
+          <time id="elapsed"></time>
+          <div class="rail">
+            <div class="progress"></div>
+            <input id="seek" type="range" min="0" step="any" aria-label="Seek">
+          </div>
+          <time id="duration"></time>
+        </div>
+        <button id="mute" aria-pressed="false"><img src="assets/icons/speaker.svg" alt="Mute"></button>
+        <button disabled><img src="assets/icons/expand.svg" alt="Expand"></button>
+      </div>
+      <div class="playlist">
+        <ol aria-label="Tracks" tabindex="0"></ol>
+        <div class="scrollbar" aria-hidden="true"><div class="thumb"></div></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

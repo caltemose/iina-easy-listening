@@ -1,0 +1,9 @@
+{
+  "name": "Custom Audio",
+  "identifier": "local.iina.custom-audio",
+  "version": "0.1.0",
+  "author": { "name": "Custom Audio contributors" },
+  "description": "A standalone audio window for IINA.",
+  "entry": "main.js",
+  "permissions": []
+}

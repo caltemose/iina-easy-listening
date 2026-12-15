@@ -1,0 +1,46 @@
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Local Codex configuration
+/.codex/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Editor-specific files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Dependencies and automated test output
+node_modules/
+coverage/
+
+# Generated test fixtures
+/tests/fixtures.*/
+
+# Temporary files and caches
+/tmp/
+/.cache/
+*.tmp
+*.log
+
+# Build and distribution output
+/build/
+/dist/
+*.iinaplgz
+
+# Local media and development resources
+/local/
+/test-media/

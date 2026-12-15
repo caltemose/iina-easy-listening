@@ -1,0 +1,353 @@
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+const vm = require("node:vm")
+
+const read = file => fs.readFileSync(path.join(__dirname, "../plugin", file), "utf8")
+const html = read("player.html")
+const css = read("player.css")
+
+test("player uses local scripts, styles and SVGs", () => {
+  const files = [...html.matchAll(/(?:src|href)="([^"]+)"/g), ...css.matchAll(/url\("([^"]+)"\)/g)]
+  for (const [, file] of files) {
+    assert.match(file, /^(player\.(css|js)|assets\/icons\/[a-z-]+\.svg)$/)
+    assert.ok(read(file).length)
+  }
+})
+
+function player() {
+  function element() {
+    return {
+      style: {}, children: [],
+      append(...items) { this.children.push(...items); for (const item of items) item.parentElement = this },
+      remove() { this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1) },
+      getAttribute(name) { return this[name] },
+      removeAttribute(name) { delete this[name] },
+      scrollIntoView(options) { this.revealed = options.block },
+      setPointerCapture(id) { this.captured = id },
+      hasPointerCapture(id) { return this.captured === id },
+      getBoundingClientRect() { return { top: 0, left: 10, width: 200 } },
+      setAttribute(name, value) { this[name] = value },
+      addEventListener(name, fn) { this[name] = fn }
+    }
+  }
+  const nodes = {}
+  const document = {
+    createElement: element,
+    addEventListener() {},
+    querySelector(key) { return nodes[key] ??= element() }
+  }
+  Object.assign(document.querySelector("ol"), { scrollHeight: 800, clientHeight: 400, scrollTop: 0 })
+  nodes.bar = element()
+  nodes.bar.clientHeight = 380
+  document.querySelector(".thumb").parentElement = nodes.bar
+  return connect(nodes, document)
+}
+
+test("one highlighted row agrees with title, duration and progress", () => {
+  const ui = player()
+  const current = ui.rows.filter(row => row["aria-current"] === "true")
+  assert.equal(current.length, 1)
+  const [title, duration] = current[0].children
+  assert.equal(ui.h1.textContent, title.textContent)
+  assert.equal(duration.textContent, "6:12")
+  assert.equal(ui["#duration"].textContent, "06:12")
+  assert.equal(ui["#elapsed"].textContent, "05:00")
+  assert.equal(parseFloat(ui[".progress"].style.width), 100 * 300 / 372)
+})
+
+test("scroll indicator reaches the end and hides when tracks fit", () => {
+  const ui = player()
+  const thumb = ui[".thumb"]
+  assert.equal(thumb.style.height, "190px")
+  ui.ol.scrollTop = 400
+  ui.ol.scroll()
+  assert.equal(thumb.style.transform, "translateY(190px)")
+  ui.ol.clientHeight = 800
+  ui.ol.scroll()
+  assert.equal(thumb.hidden, true)
+})
+
+const pointer = { pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0,
+  clientY: 100, clientX: 110, preventDefault() {} }
+
+// Run both scripts in separate contexts and serialize messages like the IINA bridge.
+function connect(ui, document) {
+  const events = {}, host = {}, web = {}
+  const p = {
+    "playlist-pos": 6, "time-pos": 300, duration: 372, pause: true, mute: false,
+    "track-list": [{ type: "audio" }],
+    metadata: { TITLE: "Sample", Artist: "Artist" },
+    playlist: Array.from({ length: 8 }, (_, id) => ({ id, filename: "Collection/Track " + id + ".wav" }))
+  }
+  let visible = false
+  let now = 10000
+  function change(index) {
+    p["playlist-pos"] = index
+    p["time-pos"] = 0
+    p.metadata = {}
+    events["iina.file-loaded"]()
+  }
+  const copy = data => JSON.parse(JSON.stringify(data))
+  const iina = {
+    event: { on(name, fn) { events[name] = fn } },
+    mpv: { getFlag: key => p[key], getNumber: key => p[key], getNative: key => p[key] },
+    playlist: {
+      play: change,
+      playNext() { change(p["playlist-pos"] + 1) },
+      playPrevious() { change(p["playlist-pos"] - 1) }
+    },
+    core: {
+      resume() { p.pause = false }, pause() { p.pause = true },
+      seekTo(seconds) { p["time-pos"] = seconds },
+      seek(delta, exact) {
+        assert.equal(exact, true)
+        p["time-pos"] += delta
+        p.seeks = (p.seeks || 0) + 1
+      },
+      audio: { set muted(value) { p.mute = value } }
+    },
+    standaloneWindow: {
+      loadFile() {}, setFrame() {}, setProperty() {},
+      open() { visible = true }, close() { visible = false }, isOpen() { return visible },
+      onMessage(name, fn) { host[name] = fn },
+      postMessage(name, data) {
+        assert.doesNotMatch(JSON.stringify(data), /[`$]/)
+        web[name](copy(data))
+      }
+    }
+  }
+  vm.runInNewContext(read("main.js"), { iina, Date: { now: () => now } })
+  events["iina.file-loaded"]()
+  vm.runInNewContext(read("player.js"), {
+    document, ResizeObserver: class { observe() {} },
+    setInterval(fn) { ui.sync = () => { now += 250; fn() } },
+    iina: {
+      onMessage(name, fn) { web[name] = fn },
+      postMessage(name, data) { host[name](copy(data)) }
+    }
+  })
+  Object.defineProperty(ui, "rows", { get: () => ui.ol.children.map(item => item.children[0]) })
+  return Object.assign(ui, { p, change, close: () => iina.standaloneWindow.close() })
+}
+
+test("pause, resume and mute follow both native and custom controls", () => {
+  const ui = player()
+  ui["#play"].click()
+  ui["#mute"].click()
+  assert.equal(ui.p.pause, false)
+  assert.equal(ui.p.mute, true)
+  ui.sync()
+  assert.equal(ui["#play img"].alt, "Pause")
+  assert.equal(ui["#mute img"].src, "assets/icons/mute.svg")
+  ui["#play"].click()
+  assert.equal(ui.p.pause, true)
+  ui.p.mute = false
+  ui.sync()
+  assert.equal(ui["#play img"].alt, "Play")
+  assert.equal(ui["#mute img"].src, "assets/icons/speaker.svg")
+})
+
+test("previous restarts after three seconds, then steps back", () => {
+  const ui = player()
+  ui.p["time-pos"] = 3
+  ui["#previous"].click()
+  assert.equal(ui.p["time-pos"], 0)
+  assert.equal(ui.p["playlist-pos"], 6)
+  ui["#previous"].click()
+  ui.sync()
+  assert.equal(ui.rows[5]["aria-current"], "true")
+  ui["#next"].click()
+  ui.sync()
+  assert.equal(ui.rows[6].revealed, "nearest")
+  assert.equal(ui.rows[5]["aria-current"], undefined)
+})
+
+test("dragging previews a seek before committing, unknown duration disables seeking", () => {
+  const ui = player()
+  const seek = ui["#seek"]
+  seek.pointerdown(pointer)
+  seek.pointermove({ ...pointer, clientX: 60 })
+  ui.sync()
+  assert.equal(ui["#elapsed"].textContent, "01:33")
+  assert.equal(ui.p["time-pos"], 300)
+  seek.pointerup({ ...pointer, clientX: 60 })
+  seek.lostpointercapture(pointer)
+  assert.equal(ui.p["time-pos"], 93)
+  ui.p.duration = 0
+  ui.change(7)
+  ui.sync()
+  assert.equal(seek.disabled, true)
+  assert.equal(ui["#duration"].textContent, "—:—")
+})
+
+test("releasing an old seek after native advancement leaves the new track alone", () => {
+  const ui = player()
+  const seek = ui["#seek"]
+  seek.pointerdown(pointer)
+  ui.change(7)
+  ui.sync()
+  seek.pointerup(pointer)
+  assert.equal(ui.p["time-pos"], 0)
+})
+
+test("metadata, durations and collection survive native advancement and playlist edits", () => {
+  const ui = player()
+  assert.equal(ui.rows[7].children[1].textContent, "—:—")
+  ui.change(7)
+  ui.p.metadata = { title: "A `track` ${title} 🎼", artist: "Second" }
+  ui.p.duration = 80
+  ui.sync()
+  assert.equal(ui.h1.textContent, ui.p.metadata.title)
+  assert.equal(ui["header .artist"].textContent, "Second")
+  assert.equal(ui.h2.textContent, "Collection")
+  assert.equal(ui.rows[6].children[0].textContent, "Sample")
+  assert.equal(ui.rows[6].children[1].textContent, "6:12")
+  assert.equal(ui.rows[7].children[1].textContent, "1:20")
+  ui.p.playlist = [ui.p.playlist[7]]
+  ui.change(0)
+  ui.p.metadata = { album: "Album", ALBUM_ARTIST: "Group" }
+  ui.sync()
+  assert.equal(ui.rows.length, 1)
+  assert.equal(ui.h2.textContent, "Album")
+  assert.equal(ui[".collection .artist"].textContent, "Group")
+})
+
+test("stale rows, dismissed windows and video cannot drive playback", () => {
+  const ui = player()
+  ui.p.playlist.reverse()
+  ui.rows[2].click({ detail: 1 })
+  assert.equal(ui.p["playlist-pos"], 6)
+  ui.sync()
+  ui.p["track-list"].push({ type: "video" })
+  ui["#play"].click()
+  assert.equal(ui.p.pause, true)
+  ui.p["track-list"].pop()
+  ui.close()
+  ui["#mute"].click()
+  assert.equal(ui.p.mute, false)
+})
+
+test("dragging rows and scrollbar leaves selection alone until a tap", () => {
+  const ui = player()
+  const row = ui.rows[2]
+  row.pointerdown(pointer)
+  row.pointermove({ ...pointer, clientY: 60 })
+  row.click({ detail: 1 })
+  assert.equal(ui.ol.scrollTop, 40)
+  ui.bar.pointerdown(pointer)
+  ui.bar.pointermove({ ...pointer, clientY: 400 })
+  assert.equal(ui.ol.scrollTop, 400)
+  assert.equal(ui.p["playlist-pos"], 6)
+  row.pointerdown(pointer)
+  row.click({ detail: 1 })
+  ui.sync()
+  assert.equal(row["aria-current"], "true")
+  assert.equal(ui["#play img"].alt, "Pause")
+})
+
+test("click seeks once from the latest position even if playback advanced during the press", () => {
+  const ui = player()
+  ui.p["time-pos"] = 10
+  ui.p.pause = false
+  const seek = ui["#seek"]
+  seek.pointerdown(pointer)
+  ui.p["time-pos"] = 10.4
+  ui.sync()
+  seek.pointerup(pointer)
+  seek.lostpointercapture(pointer)
+  ui.sync()
+  assert.equal(ui.p.seeks, 1)
+  assert.equal(ui.p["time-pos"], 186)
+  assert.equal(ui["#elapsed"].textContent, "03:06")
+  assert.equal(ui.p.pause, false)
+  seek.pointerdown(pointer)
+  seek.pointercancel(pointer)
+  seek.pointerup(pointer)
+  assert.equal(ui.p.seeks, 1)
+})
+
+test("album tags and cleaned filenames are displayed before the second track plays", () => {
+  const ui = player()
+  ui.p.playlist = [
+    { id: 20, filename: "Band - Record/Band - Record - 01 Intro.flac" },
+    { id: 21, filename: "Band - Record/Band - Record - 02 Part One - Reprise.flac" },
+    { id: 22, filename: "Band - Record/03.wav", title: "Band - Record - 03 Finale", duration: 212 }
+  ]
+  ui.change(0)
+  ui.p.metadata = { album: "Record", album_artist: "Band", artist: "Guest", title: "Prelude" }
+  ui.sync()
+  assert.equal(ui.h2.textContent, "Record")
+  assert.equal(ui[".collection .artist"].textContent, "Band")
+  assert.equal(ui["header .artist"].textContent, "Guest")
+  assert.equal(ui.h1.textContent, "Prelude")
+  assert.equal(ui.rows[1].children[0].textContent, "Part One - Reprise")
+  assert.equal(ui.rows[2].children[0].textContent, "Finale")
+  assert.equal(ui.rows[2].children[1].textContent, "3:32")
+  ui.change(1)
+  ui.p.metadata = { artist: "Another guest", title: "Tagged title" }
+  ui.sync()
+  assert.equal(ui.h2.textContent, "Record")
+  assert.equal(ui[".collection .artist"].textContent, "Band")
+  assert.equal(ui.h1.textContent, "Tagged title")
+})
+
+test("untagged folder names split without truncating ordinary track titles", () => {
+  const ui = player()
+  ui.p.playlist = ["First", "1984 - Live"].map((name, id) => ({
+    id, filename: "Artist - Album - Deluxe/" + name + ".wav"
+  }))
+  ui.change(0)
+  ui.sync()
+  assert.equal(ui.h2.textContent, "Album - Deluxe")
+  assert.equal(ui[".collection .artist"].textContent, "Artist")
+  assert.equal(ui.rows[1].children[0].textContent, "1984 - Live")
+})
+
+test("compilation shows album alone and keeps both CD numbering formats out of rows", () => {
+  for (const separator of [" ", ". "]) {
+    const ui = player()
+    ui.p.playlist = ["First", "Second - Remix", "Finale"].map((title, i) => ({
+      id: 40 + i, filename: "Collection/0" + (i + 1) + separator + title + ".flac"
+    }))
+    ui.change(0)
+    ui.p.metadata = { album: "Collection", artist: "First performer", title: "01" + separator + "First" }
+    ui.sync()
+    assert.equal(ui.h1.textContent, "First")
+    const labels = () => ui.rows.map(row => row.children[0].textContent)
+    assert.deepEqual(labels(), ["First", "Second - Remix", "Finale"])
+    assert.equal(ui[".collection .artist"].textContent, "")
+    ui.change(1)
+    ui.p.metadata = { album: "Collection", artist: "Second performer", title: "Second" }
+    ui.sync()
+    assert.equal(ui.h2.textContent, "Collection")
+    assert.equal(ui[".collection .artist"].textContent, "")
+    assert.equal(ui["header .artist"].textContent, "Second performer")
+    assert.equal(ui.h1.textContent, "Second")
+    assert.deepEqual(labels(), ["First", "Second - Remix", "Finale"])
+  }
+})
+
+test("compilation markers suppress collection credits even with a named folder", () => {
+  for (const tags of [{ albumartist: "Various Artists" }, { compilation: "1", albumartist: "Band" }]) {
+    const ui = player()
+    ui.p.playlist = ["First", "Second"].map((title, id) => ({ id, filename: "Band - Hits/" + title + ".mp3" }))
+    ui.change(0)
+    ui.p.metadata = { ...tags, artist: "Singer", album: "Hits" }
+    ui.sync()
+    assert.equal(ui.h2.textContent, "Hits")
+    assert.equal(ui[".collection .artist"].textContent, "")
+    assert.equal(ui["header .artist"].textContent, "Singer")
+  }
+})
+
+test("numbering continues after 09 without removing meaningful leading numbers", () => {
+  const ui = player()
+  ui.p.playlist = ["09 Nine", "10 Ten", "11 Eleven", "99 Red Balloons", "1984"].map((title, id) =>
+    ({ id, filename: "Album/" + title + ".mp3" }))
+  ui.change(0)
+  ui.sync()
+  assert.deepEqual(ui.rows.map(row => row.children[0].textContent),
+    ["Nine", "Ten", "Eleven", "99 Red Balloons", "1984"])
+})

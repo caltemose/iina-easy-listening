@@ -1,0 +1,229 @@
+const { event, mpv, core, playlist, standaloneWindow: audioWindow } = iina
+
+function isAudio(tracks) {
+  return Array.isArray(tracks) &&
+    tracks.some(track => track.type === "audio") &&
+    !tracks.some(track => track.type === "video" && !track.albumart)
+}
+
+let active = false
+let initialized = false
+let revision = 0
+let catalog = null
+let lastScan = 0
+const known = new Map()
+let collectionInfo = null
+
+function deactivate() {
+  if (active && audioWindow.isOpen()) audioWindow.close()
+  active = false
+  catalog = null
+  known.clear()
+  collectionInfo = null
+}
+
+// Use only the names and tags already supplied by the current player.
+function basename(path) {
+  return (path || "").split("/").pop().replace(/\.[^.]+$/, "")
+}
+
+function albumArtist(tags) {
+  return tags.album_artist || tags.albumartist || tags["album artist"] || ""
+}
+
+function compilation(tags, artist) {
+  return /^(1|true|yes)$/i.test(tags.compilation || tags.tcmp || "") ||
+    /^(various(?: artists)?|v\.?\s*\/?\s*a\.?)$/i.test(artist)
+}
+
+function collectionFor(entries, tags, firstKey) {
+  const first = entries[0]
+  const source = first["playlist-path"]
+  const directory = item => (item.filename || "").split("/").slice(0, -1).join("/")
+  const folder = directory(first)
+  const shared = folder && entries.every(item => directory(item) === folder)
+  const name = shared ? folder.split("/").pop() : ""
+  const explicit = source && source.replace(/\/$/, "") !== folder
+  if (explicit || (!shared && entries.length > 1)) {
+    return { title: basename(source) || "Playlist", artist: "" }
+  }
+  const artist = albumArtist(tags)
+  if (entries.length === 1) {
+    return {
+      title: tags.album || tags.title || basename(first.filename),
+      artist: compilation(tags, artist) ? "" : artist || tags.artist || ""
+    }
+  }
+
+  // A track performer alone is never evidence of a multi-track album credit.
+  if (collectionInfo && collectionInfo.first === firstKey) {
+    if (compilation(tags, artist) ||
+        (artist && artist.toLowerCase() !== collectionInfo.artist.toLowerCase())) {
+      collectionInfo.artist = ""
+    }
+    return collectionInfo
+  }
+  let title = tags.album || name
+  let credit = artist
+  const split = name.indexOf(" - ")
+  if (artist && name.toLowerCase().startsWith(artist.toLowerCase() + " - ")) {
+    title = tags.album || name.slice(artist.length + 3)
+  } else if (split > 0 && (!tags.album || name.endsWith(" - " + tags.album))) {
+    title = tags.album || name.slice(split + 3)
+    credit = name.slice(0, name.length - title.length - 3)
+  }
+  if (compilation(tags, artist) || compilation(tags, credit)) credit = ""
+  collectionInfo = { first: firstKey, title, artist: credit }
+  return collectionInfo
+}
+
+// Treat plain leading numbers as track numbers only when supported by a
+// sequence. Avoid stripping title words such as "99" in "99 Red Balloons".
+function trackPrefix(name) {
+  return /^(\d{1,3})(?:[.)_-]|\s+-)?\s+(?=\S)/.exec(name)
+}
+
+function displayTitle(item, collection, numbered) {
+  const raw = item.title || basename(item.filename)
+  const folder = (item.filename || "").split("/").slice(-2, -1)[0]
+  const prefix = [collection.artist, collection.title].filter(Boolean).join(" - ")
+  for (const label of [folder, prefix]) {
+    if (label && raw.toLowerCase().startsWith(label.toLowerCase() + " - ")) {
+      return raw.slice(label.length + 3).replace(/^\d{1,3}(?:[.)_-]|\s+-)?\s+(?=\S)/, "")
+    }
+  }
+  // Preserve ordinary titles containing numbers or hyphens.
+  const match = trackPrefix(raw)
+  if (match && numbered) return raw.slice(match[0].length)
+  return raw.replace(/^.+? - .+? - \d{1,3}(?:[.)_-]|\s+-)?\s+(?=\S)/, "")
+}
+
+function scan() {
+  const entries = mpv.getNative("playlist")
+  if (!Array.isArray(entries) || !entries.length) return false
+  const current = mpv.getNumber("playlist-pos")
+  const entry = entries[current]
+  if (!entry) return false
+
+  const tags = {}
+  const metadata = mpv.getNative("metadata") || {}
+  for (const key of Object.keys(metadata)) {
+    if (typeof metadata[key] === "string") tags[key.toLowerCase()] = metadata[key].trim()
+  }
+
+  const ids = entries.map(item => JSON.stringify([item.id, item.filename]))
+  const live = new Set(ids)
+  for (const id of known.keys()) if (!live.has(id)) known.delete(id)
+  const duration = mpv.getNumber("duration")
+  const collection = collectionFor(entries, tags, ids[0])
+  const prefixes = entries.map(item => trackPrefix(item.title || basename(item.filename)))
+  const numbers = prefixes.map(match => Number(match?.[1]))
+  const numbered = numbers.map((number, i) => prefixes[i] && (
+    /^0\d/.test(prefixes[i][1]) || numbers[i - 1] === number - 1 || numbers[i + 1] === number + 1
+  ))
+  const tagged = trackPrefix(tags.title || "")
+  const title = tagged && numbered[current] && Number(tagged[1]) === numbers[current]
+    ? tags.title.slice(tagged[0].length) : tags.title
+  const tracks = entries.map((item, index) => {
+    const info = known.get(ids[index]) || {}
+    // Freeze row labels on first display. Richer tags go in Now Playing.
+    if (!info.title) {
+      info.title = (index === current && title) || displayTitle(item, collection, numbered[index]) || "Track " + (index + 1)
+      known.set(ids[index], info)
+    }
+    if (index === current && Number.isFinite(duration) && duration > 0) info.duration = duration
+    return {
+      title: info.title,
+      duration: info.duration || (Number.isFinite(item.duration) && item.duration > 0 ? item.duration : null)
+    }
+  })
+
+  const data = {
+    current, collection: collection.title, collectionArtist: collection.artist,
+    title: title || tracks[current].title, artist: tags.artist || collection.artist, tracks
+  }
+  const json = JSON.stringify(data)
+  if (!catalog || catalog.json !== json || catalog.ids.some((key, i) => key !== ids[i])) {
+    revision++
+    // IINA 1.5.2 embeds messages in a JavaScript template literal. Encode
+    // arbitrary titles before crossing that bridge, including $ and backticks.
+    catalog = { json, ids, current, encoded: encodeURIComponent(json) }
+  }
+  lastScan = Date.now()
+  return true
+}
+
+function sync(request) {
+  if (!active || !audioWindow.isOpen()) return
+  if (!catalog || Date.now() - lastScan >= 1500 ||
+      catalog.current !== mpv.getNumber("playlist-pos")) {
+    if (!isAudio(mpv.getNative("track-list")) || !scan()) return
+  }
+  const elapsed = mpv.getNumber("time-pos")
+  const state = {
+    revision,
+    elapsed: Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0,
+    paused: mpv.getFlag("pause"),
+    muted: mpv.getFlag("mute")
+  }
+  if (!request || request.revision !== revision) state.catalog = catalog.encoded
+  audioWindow.postMessage("state", state)
+}
+
+function control(message) {
+  if (!message || !active || !audioWindow.isOpen() || !catalog ||
+      !isAudio(mpv.getNative("track-list")) || !scan() || message.revision !== revision) return
+  const current = catalog.current
+  const duration = known.get(catalog.ids[current]).duration
+  switch (message.action) {
+    case "play":
+      if (mpv.getFlag("pause")) core.resume()
+      else core.pause()
+      break
+    case "mute":
+      core.audio.muted = !mpv.getFlag("mute")
+      break
+    case "seek":
+      if (duration && Number.isFinite(message.value)) {
+        const target = Math.max(0, Math.min(duration - 0.05, message.value))
+        const elapsed = mpv.getNumber("time-pos")
+        if (Number.isFinite(elapsed)) core.seek(target - elapsed, true)
+      }
+      break
+    case "previous":
+      if (current === 0 || mpv.getNumber("time-pos") >= 3) core.seekTo(0)
+      else playlist.playPrevious()
+      break
+    case "next":
+      if (current + 1 < catalog.ids.length) playlist.playNext()
+      break
+    case "select":
+      if (!Number.isInteger(message.value) || message.value < 0 || message.value >= catalog.ids.length) return
+      if (message.value === current) core.seekTo(0)
+      else playlist.play(message.value)
+      if (mpv.getFlag("pause")) core.resume()
+      break
+  }
+}
+
+event.on("iina.window-will-close", deactivate)
+event.on("iina.file-loaded", () => {
+  if (!isAudio(mpv.getNative("track-list"))) {
+    deactivate()
+    return
+  }
+
+  catalog = null
+  // Keep the same window across tracks. Respect manual dismissal.
+  if (active) return
+  active = true
+  if (!initialized) {
+    audioWindow.loadFile("player.html")
+    audioWindow.onMessage("sync", sync)
+    audioWindow.onMessage("control", control)
+    audioWindow.setProperty({ title: "Audio", resizable: true })
+    audioWindow.setFrame(1242, 783, 32, 40)
+    initialized = true
+  }
+  audioWindow.open()
+})
