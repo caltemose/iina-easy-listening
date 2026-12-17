@@ -1,6 +1,10 @@
 # Phase 3B — Artwork and track durations
 
-## Decision so far
+## Complete — December 17, 2026
+
+The user completed the seven manual test scenarios across two review builds. The final retest confirmed that a mixed-album folder shows its folder name and placeholder instead of the first album's title. The other scenarios were completed before that fix. The v0.2.0 version bump follows manual acceptance.
+
+## Implementation decision
 
 Keep IINA in charge of playback and live track changes. Separate reading metadata from opening files and from updating the player. This lets a future library use the same reader without adding a database, persistent cache or folder scan to the MVP.
 
@@ -16,7 +20,7 @@ IINA 1.5.2 uses an [internal cache in its sidebar](https://github.com/iina/iina/
 
 [The FLAC reader](plugin/metadata/flac.js) accepts a synchronous byte-range function and returns duration in seconds, normalized tags and an optional JPEG or PNG byte range. It follows [RFC 9639 section 8](https://www.rfc-editor.org/rfc/rfc9639.html#section-8). It prefers a front cover over a generic picture and skips external links. Set `artwork: false` to skip pictures. The reader limits comments to 1 MiB, covers to 8 MiB and metadata traversal to 256 blocks. Unsupported or malformed input can return null.
 
-[Synthetic tests](tests/flac.test.js) run with `sh tests/run-tests.sh`. The separate review build connects the reader to playback. Local tests covered seven project FLAC copies through a read-only mock adapter. Live IINA integration and visual display still need manual verification.
+[Synthetic tests](tests/flac.test.js) run with `sh tests/run-tests.sh`. The separate review build connects the reader to playback. Local tests covered seven project FLAC copies through a read-only mock adapter. The user verified the installed plugin in IINA.
 
 ## Scope
 

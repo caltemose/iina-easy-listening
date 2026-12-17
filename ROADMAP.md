@@ -15,13 +15,15 @@ Phases 2A and 2B complete. The user confirmed the [two-column layout](PROJECT.md
 
 ## 3. Connect playback and metadata
 
-The user confirmed playback, previous/next, mute, seeking and the original album display in IINA. Verify compilation credits and numbered CD rips with the revised display logic.
-
-Keep track labels stable while the current-track header follows live tags. Investigate obtaining complete titles, durations and artwork at load time within the project's access boundaries. Unknown durations appear as —:— until playback provides them.
+Phase 3A complete. The user confirmed playback, previous/next, mute, seeking and album display in IINA. Track labels stay stable while the current-track header follows live tags.
 
 ### 3B. Read collection metadata
 
-See [Phase 3B](PHASE-3B.md) for the access decision, reader options and acceptance checks. Keep the existing player functional when metadata is unavailable.
+Completed December 17, 2026 for v0.2.0. The review build reads FLAC tags, durations and embedded artwork. Mixed-album folders show their folder name and placeholder. See [Phase 3B](PHASE-3B.md) for access limits and verification.
+
+### 3C. Proposed MP3 support
+
+Evaluate MP3 tags, duration and embedded artwork. The approved runtime file access remains FLAC-only. Other formats continue to use the information supplied by IINA.
 
 ## Later discussion
 

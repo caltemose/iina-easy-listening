@@ -354,6 +354,50 @@ test("numbering continues after 09 without removing meaningful leading numbers",
     ["Nine", "Ten", "Eleven", "99 Red Balloons", "1984"])
 })
 
+test("live tags can reveal mixed albums without changing a named playlist", () => {
+  const ui = player()
+  ui.p.playlist = [1, 2].map(id => ({ id, filename: "/mock/Mixes/" + id + ".mp3" }))
+  for (const index of [0, 1, 0]) {
+    ui.change(index)
+    ui.p.metadata = { album: index ? "Second" : "First", albumartist: "Band" }
+    ui.sync()
+  }
+  assert.equal(ui.h2.textContent, "Mixes")
+  assert.equal(ui[".collection .artist"].textContent, "")
+  for (const item of ui.p.playlist) item["playlist-path"] = "/mock/Party.m3u"
+  ui.change(1)
+  ui.sync()
+  assert.equal(ui.h2.textContent, "Party")
+})
+
+test("mixed FLAC folders keep their full folder name across batches and track changes", () => {
+  const { flac, comments } = require("./flac-fixture")
+  const folder = "/mock/Mixes - Favorites"
+  const entries = Array.from({ length: 5 }, (_, id) => ({ id, filename: folder + "/" + id + ".flac" }))
+  let opens = 0
+  const ui = player({ file: { handle(path) {
+    opens++
+    const album = path === entries[4].filename ? "Second" : "First"
+    const bytes = flac(44100, comments("ALBUM=" + album, "ALBUMARTIST=Band"))
+    let pos
+    return {
+      seekTo(value) { pos = value },
+      read(length) { return bytes.subarray(pos, pos + length) },
+      close() {}
+    }
+  } } })
+  ui.p.playlist = entries
+  for (const index of [0, 4]) {
+    ui.change(index)
+    ui.p.metadata = { album: index ? "Second" : "First", artist: "Singer", albumartist: "Band" }
+    ui.sync()
+    assert.equal(ui.h2.textContent, "Mixes - Favorites")
+    assert.equal(ui[".collection .artist"].textContent, "")
+    assert.equal(ui["header .artist"].textContent, "Singer")
+  }
+  assert.equal(opens, 5)
+})
+
 test("review package preloads FLAC metadata and reuses one cover until the playlist changes", () => {
   const { flac, picture, comments } = require("./flac-fixture")
   const image = Buffer.from([255,216,255,224,0,255,217])

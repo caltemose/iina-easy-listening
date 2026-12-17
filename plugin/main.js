@@ -50,7 +50,7 @@ function compilation(tags, artist) {
     /^(various(?: artists)?|v\.?\s*\/?\s*a\.?)$/i.test(artist)
 }
 
-function collectionFor(entries, tags, firstKey) {
+function collectionFor(entries, tags, ids) {
   const first = entries[0]
   const source = first["playlist-path"]
   const directory = item => (item.filename || "").split("/").slice(0, -1).join("/")
@@ -69,6 +69,15 @@ function collectionFor(entries, tags, firstKey) {
     }
   }
 
+  // Keep the folder label while scanning, or when known album tags disagree.
+  // Missing tags alone don't establish that this is a mixed collection.
+  const albums = new Set(ids.map(id => {
+    const info = known.get(id)
+    return (info.tags?.album || info.liveAlbum || "").trim().toLowerCase()
+  }).filter(Boolean))
+  if (pending || albums.size > 1) return { title: name, artist: "" }
+
+  const firstKey = ids[0]
   // A track performer alone is never evidence of a multi-track album credit.
   if (collectionInfo && collectionInfo.first === firstKey) {
     if (compilation(tags, artist) ||
@@ -192,7 +201,8 @@ function scan(loadMetadata = false) {
     }
   }
   const duration = mpv.getNumber("duration")
-  const collection = collectionFor(entries, tags, ids[0])
+  if (tags.album) known.get(ids[current]).liveAlbum = tags.album
+  const collection = collectionFor(entries, tags, ids)
   const first = known.get(ids[0]).tags
   if (first?.album && ids.every(id => known.get(id).tags?.album === first.album) &&
       !entries[0]["playlist-path"]) {
