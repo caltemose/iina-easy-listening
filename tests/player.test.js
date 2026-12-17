@@ -444,3 +444,95 @@ test("review package preloads FLAC metadata and reuses one cover until the playl
   ui.sync()
   assert.equal(opens.length, 8)
 })
+
+test("review build shares MP3 artwork across a mixed-format album and respects live timing", () => {
+  const { flac, comments } = require("./flac-fixture")
+  const { join, field, tag, audio } = require("./mp3-fixture")
+  const image = Buffer.from([255,216,255,224,0,255,217])
+  const mp3 = album => join(tag(3, field(3, "TALB", "\0" + album),
+    field(3, "TPE2", "\0Band"), field(3, "TIT2", "\0Second"),
+    field(3, "APIC", join([0], "image/jpeg", [0,0,0], image))), audio)
+  const sources = new Map([
+    ["/mock/Mix/a.flac", flac(44100, comments("ALBUM=Suite", "ALBUMARTIST=Band"))],
+    ["/mock/Mix/b.MP3", mp3("Suite")],
+    ["/mock/Mix/c.mp3", mp3("Other")]
+  ])
+  const calls = []
+  const ui = player({ file: { handle(path, mode) {
+    calls.push([path, mode])
+    const bytes = sources.get(path)
+    let pos
+    return {
+      seekToEnd() { pos = bytes.length },
+      offset() { return pos },
+      seekTo(value) { pos = value },
+      read(length) { return bytes.subarray(pos, pos + length) },
+      close() {}
+    }
+  } } })
+  const entries = Array.from(sources.keys(), (filename, id) => ({ filename, id }))
+  ui.p.playlist = entries.slice(0, 2)
+  ui.change(0)
+  ui.sync()
+  assert.equal(ui.h2.textContent, "Suite")
+  assert.equal(ui[".collection .artist"].textContent, "Band")
+  assert.equal(ui.rows[1].children[0].textContent, "Second")
+  assert.equal(ui.rows[1].children[1].textContent, "0:02")
+  assert.equal(ui[".art img"].src, "data:image/jpeg;base64," + image.toString("base64"))
+  ui.change(1)
+  ui.sync()
+  assert.equal(ui.rows[1].children[1].textContent, "6:12")
+  assert.deepEqual(calls, [0,1,1].map(i => [entries[i].filename, "read"]))
+  ui.p.playlist = entries
+  ui.change(2)
+  ui.sync()
+  assert.equal(ui.h2.textContent, "Mix")
+  assert.equal(ui[".art img"].src, "assets/icons/folder.svg")
+  assert.equal(calls.length, 4)
+})
+
+test("MP3 album credit requires agreement across batches when album artist is absent", () => {
+  const { join, tag, field, audio } = require("./mp3-fixture")
+  for (const last of ["Band", "Guest", "", "compilation"]) {
+    const ui = player({ file: { handle(path) {
+      const final = path.endsWith("/4.mp3")
+      const artist = final && last !== "compilation" ? last : "Band"
+      const bytes = join(tag(3, field(3, "TALB", "\0Record"), field(3, "TPE1", "\0" + artist),
+        ...(final && last === "compilation" ? [field(3, "TCMP", [0,49])] : [])), audio)
+      let pos
+      return {
+        seekToEnd() { pos = bytes.length },
+        offset() { return pos },
+        seekTo(value) { pos = value },
+        read(length) { return bytes.subarray(pos, pos + length) },
+        close() {}
+      }
+    } } })
+    ui.p.playlist = Array.from({ length: 5 }, (_, id) =>
+      ({ id, filename: "/mock/Folder/" + id + ".mp3", "playlist-path": "/mock/Folder/" }))
+    ui.change(0)
+    ui.p.metadata = { artist: "Band", album: "Record" }
+    ui.sync()
+    assert.equal(ui[".collection .artist"].textContent, "")
+    ui.sync()
+    assert.equal(ui.h2.textContent, "Record")
+    assert.equal(ui[".collection .artist"].textContent, last === "Band" ? "Band" : "")
+  }
+})
+
+test("recursive folder labels preserve named playlists and avoid unrelated paths", () => {
+  for (const [source, root, expected] of [
+    ["", "mp3", "mp3"], ["/mock/mp3/child/", "mp3", "mp3"],
+    ["/mock/Party.m3u", "mp3", "Party"], ["", "mp3-other", "Playlist"]
+  ]) {
+    const ui = player()
+    ui.p.playlist = [
+      { id: 1, filename: "/mock/mp3/child/a.mp3", "playlist-path": source },
+      { id: 2, filename: "/mock/" + root + "/b.mp3" }
+    ]
+    ui.change(0)
+    ui.sync()
+    assert.equal(ui.h2.textContent, expected)
+    assert.equal(ui[".collection .artist"].textContent, "")
+  }
+})

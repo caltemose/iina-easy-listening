@@ -14,7 +14,7 @@ let lastScan = 0
 const known = new Map()
 let collectionInfo = null
 // Only the reviewed package defines this reader. The linked copy stays inert.
-const readEntry = typeof readPlaylistFlac === "function" ? readPlaylistFlac : null
+const readEntry = typeof readPlaylistMetadata === "function" ? readPlaylistMetadata : null
 let pending = false
 let artwork = ""
 let artVersion = 0
@@ -52,20 +52,29 @@ function compilation(tags, artist) {
 
 function collectionFor(entries, tags, ids) {
   const first = entries[0]
-  const source = first["playlist-path"]
+  const source = (first["playlist-path"] || "").replace(/\/$/, "")
   const directory = item => (item.filename || "").split("/").slice(0, -1).join("/")
-  const folder = directory(first)
-  const shared = folder && entries.every(item => directory(item) === folder)
-  const name = shared ? folder.split("/").pop() : ""
-  const explicit = source && source.replace(/\/$/, "") !== folder
-  if (explicit || (!shared && entries.length > 1)) {
-    return { title: basename(source) || "Playlist", artist: "" }
+  const folders = entries.map(directory)
+  const folder = folders.reduce((a, b) => a.length <= b.length ? a : b)
+  const shared = folder && folders.every(path => path === folder)
+  // A recursive open can list a child first. Only infer a root if it
+  // contains a track itself, or IINA supplied it as the source directory.
+  const under = root => root.startsWith("/") &&
+    folders.every(path => path === root || path.startsWith(root + "/"))
+  if (source && !folders.includes(source)) {
+    return { title: under(source) ? source.split("/").pop() : basename(source), artist: "" }
+  }
+  const name = folder.split("/").pop()
+  if (!shared && entries.length > 1) {
+    return { title: under(folder) ? name : "Playlist", artist: "" }
   }
   const artist = albumArtist(tags)
   if (entries.length === 1) {
+    const stored = known.get(ids[0]).tags
+    const credit = stored && albumArtist(stored) || artist || tags.artist || stored?.artist || ""
     return {
-      title: tags.album || tags.title || basename(first.filename),
-      artist: compilation(tags, artist) ? "" : artist || tags.artist || ""
+      title: stored?.album || tags.album || tags.title || basename(first.filename),
+      artist: compilation(tags, artist) || compilation(stored || {}, credit) ? "" : credit
     }
   }
 
@@ -76,6 +85,17 @@ function collectionFor(entries, tags, ids) {
     return (info.tags?.album || info.liveAlbum || "").trim().toLowerCase()
   }).filter(Boolean))
   if (pending || albums.size > 1) return { title: name, artist: "" }
+
+  const fields = ids.map(id => known.get(id).tags)
+  const album = fields[0]?.album
+  if (album && fields.every(row => row?.album === album)) {
+    const hasAlbumArtist = fields.some(row => albumArtist(row))
+    const creditFor = row => hasAlbumArtist ? albumArtist(row) : row.artist || ""
+    const credit = creditFor(fields[0]).trim()
+    const consistent = credit && !compilation(tags, artist) && fields.every(row =>
+      !compilation(row, credit) && creditFor(row).trim().toLowerCase() === credit.toLowerCase())
+    return { title: album, artist: consistent ? credit : "" }
+  }
 
   const firstKey = ids[0]
   // A track performer alone is never evidence of a multi-track album credit.
@@ -138,7 +158,7 @@ function enrich(entries, ids) {
     const item = entries[index]
     const key = ids[index]
     const info = known.get(key)
-    if (info.checked || !/\.flac$/i.test(item.filename)) continue
+    if (info.checked || !/\.(flac|mp3)$/i.test(item.filename)) continue
     if (remaining === 0) {
       pending = true
       break
@@ -203,16 +223,6 @@ function scan(loadMetadata = false) {
   const duration = mpv.getNumber("duration")
   if (tags.album) known.get(ids[current]).liveAlbum = tags.album
   const collection = collectionFor(entries, tags, ids)
-  const first = known.get(ids[0]).tags
-  if (first?.album && ids.every(id => known.get(id).tags?.album === first.album) &&
-      !entries[0]["playlist-path"]) {
-    collection.title = first.album
-    const credit = albumArtist(first)
-    if (credit) collection.artist = ids.every(id => {
-      const fields = known.get(id).tags
-      return !compilation(fields, albumArtist(fields)) && albumArtist(fields) === credit
-    }) ? credit : ""
-  }
   const prefixes = entries.map(item => trackPrefix(item.title || basename(item.filename)))
   const numbers = prefixes.map(match => Number(match?.[1]))
   const numbered = numbers.map((number, i) => prefixes[i] && (

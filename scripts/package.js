@@ -28,7 +28,8 @@ function snapshot() {
   manifest.permissions = ["file-system"]
   const files = {
     "Info.json": JSON.stringify(manifest, null, 2) + "\n",
-    "main.js": "const readPlaylistFlac = " + wrap("access") + "(iina, " + wrap("flac") + ")\n" + source("main.js")
+    "main.js": "const readPlaylistMetadata = " + wrap("access") +
+      "(iina, " + wrap("flac") + ", " + wrap("mp3") + ")\n" + source("main.js")
   }
   for (const name of ["player.html", "player.js", "player.css", ...assets.map(a => "assets/icons/" + a + ".svg")]) {
     files[name] = source(name)

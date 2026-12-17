@@ -1,12 +1,12 @@
 // Only included in the separately installed build. The caller supplies an
 // index and identity, never a path to open. Resolve against this player again.
-function playlistReader(iina, readFlac) {
+function playlistReader(iina, readFlac, readMp3) {
   return function readEntry(index, expectedKey, includeCover) {
     if (!Number.isInteger(index) || index < 0) return null
     const item = iina.mpv.getNative("playlist")?.[index]
     if (!item || JSON.stringify([item.id, item.filename]) !== expectedKey) return null
     const path = item.filename
-    if (typeof path !== "string" || !path.startsWith("/") || !/\.flac$/i.test(path) ||
+    if (typeof path !== "string" || !path.startsWith("/") || !/\.(flac|mp3)$/i.test(path) ||
         path.includes("//") || path.includes("\0") || /\/\.{1,2}\//.test(path)) return null
 
     let handle
@@ -26,7 +26,14 @@ function playlistReader(iina, readFlac) {
         return bytes
       }
 
-      const info = readFlac(readAt)
+      let info
+      if (/\.mp3$/i.test(path)) {
+        // Measure without reading the contents. All byte reads still go through readAt.
+        handle.seekToEnd()
+        info = readMp3(readAt, { size: handle.offset() })
+      } else {
+        info = readFlac(readAt)
+      }
       if (!info) return null
       const result = { tags: info.tags, duration: info.duration, hasCover: !!info.cover, image: "" }
       if (includeCover && info.cover) {

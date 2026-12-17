@@ -2,6 +2,7 @@ const test = require("node:test")
 const assert = require("node:assert/strict")
 const createReader = require("../plugin/metadata/access")
 const readFlac = require("../plugin/metadata/flac")
+const readMp3 = require("../plugin/metadata/mp3")
 const { flac, picture, comments } = require("./flac-fixture")
 const snapshot = require("../scripts/package")
 const development = require("../plugin/Info.json")
@@ -16,18 +17,22 @@ function fakeReader(filename, bytes) {
       calls.push([path, mode])
       let offset
       return {
+        seekToEnd() { offset = bytes.length },
+        offset() { return offset },
         seekTo(value) { offset = value },
         read(length) { return bytes.subarray(offset, offset + length) },
         close() { calls.push("closed") }
       }
     } }
-  }, readFlac)
+  }, readFlac, readMp3)
   return { read, key, calls, item }
 }
 
-test("no opens for remote, relative, traversal, non-FLAC or replaced entries", () => {
+test("no opens for remote, relative, traversal, unsupported or replaced entries", () => {
   for (const path of ["https://example.invalid/a.flac", "file:///a.flac", "a.flac",
-    "/test/../a.flac", "/test/a.mp3", "/test/a.flac\0.flac", "//server/a.flac"]) {
+    "/test/../a.flac", "/test/a.m4a", "/test/a.flac\0.flac", "//server/a.flac",
+    "https://example.invalid/a.mp3", "file:///a.mp3", "a.mp3", "/test/../a.mp3",
+    "/test/a.mp3\0.mp3", "//server/a.mp3", "/test/a.mp3.wav"]) {
     const { read, key, calls } = fakeReader(path)
     assert.equal(read(0, key, true), null)
     assert.deepEqual(calls, [])
@@ -65,4 +70,29 @@ test("review bundle restricts manifest and privileged API use", () => {
   assert.equal(code.match(/\biina\.file\b(?!-loaded)/g)?.length, 1)
   assert.match(code, /iina\.file\.handle\(path, "read"\)/)
   assert.doesNotMatch(code, /\b(?:utils|http(?!-equiv)|ws|fetch|XMLHttpRequest|WebSocket|localStorage|indexedDB|eval)\b|require\s*\(|mpv\.(?:command|set)\b|handle\.(?:write|readToEnd)\b/)
+})
+
+test("MP3 checks identity before opening and closes even when size or audio is invalid", () => {
+  const { audio } = require("./mp3-fixture")
+  const path = "/test/song.MP3"
+  for (const input of [audio, Buffer.alloc(12), undefined]) {
+    const { read, key, calls, item } = fakeReader(path, input)
+    item.id++
+    assert.equal(read(0, key, false), null)
+    assert.deepEqual(calls, [])
+    item.id--
+    const result = read(0, key, false)
+    if (input === audio) assert.equal(result.duration, audio.length / 16000)
+    else assert.equal(result, null)
+    assert.deepEqual(calls, [[path, "read"], "closed"])
+  }
+})
+
+test("MP3 cover ranges require a valid image signature", () => {
+  const { join, tag, field, audio } = require("./mp3-fixture")
+  const bytes = join(tag(3, field(3, "APIC", join([0], "image/jpeg", [0,3,0], "bad"))), audio)
+  const { read, key } = fakeReader("/test/song.mp3", bytes)
+  const result = read(0, key, true)
+  assert.equal(result.image, "")
+  assert.equal(result.duration, audio.length / 16000)
 })
