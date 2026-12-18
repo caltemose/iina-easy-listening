@@ -13,6 +13,7 @@ const mute = find("#mute")
 const rows = []
 let revision = 0
 let current = -1
+let trackToken
 let duration = 0
 let scrub = null
 
@@ -117,7 +118,8 @@ function updateCatalog(data) {
     if (index === data.current) row.setAttribute("aria-current", "true")
     else row.removeAttribute("aria-current")
   })
-  if (current !== data.current) {
+  if (current !== data.current || trackToken !== data.trackToken) {
+    trackToken = data.trackToken
     current = data.current
     scrub = null
     rows[current].scrollIntoView({ block: "nearest" })

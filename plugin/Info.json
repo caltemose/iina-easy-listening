@@ -1,9 +1,11 @@
 {
-  "name": "Custom Audio",
-  "identifier": "local.iina.custom-audio",
-  "version": "0.3.0",
-  "author": { "name": "Custom Audio contributors" },
-  "description": "A standalone audio window for IINA.",
+  "name": "Custom Audio Dev",
+  "identifier": "io.github.caltemose.iina-custom-audio.dev",
+  "version": "1.0.0",
+  "author": { "name": "Chad Altemose" },
+  "description": "A touch-friendly audio player for IINA with a dedicated window, album artwork and playlist controls.",
+  "ghRepo": "caltemose/iina-custom-audio",
+  "helpPage": "help.html",
   "entry": "main.js",
   "permissions": []
 }

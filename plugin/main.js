@@ -7,6 +7,7 @@ function isAudio(tracks) {
 }
 
 let active = false
+let foregroundSince = null
 let initialized = false
 let revision = 0
 let catalog = null
@@ -27,6 +28,7 @@ function setArtwork(image) {
 }
 
 function deactivate() {
+  foregroundSince = null
   if (active && audioWindow.isOpen()) audioWindow.close()
   active = false
   catalog = null
@@ -56,7 +58,7 @@ function collectionFor(entries, tags, ids) {
   const directory = item => (item.filename || "").split("/").slice(0, -1).join("/")
   const folders = entries.map(directory)
   const folder = folders.reduce((a, b) => a.length <= b.length ? a : b)
-  const shared = folder && folders.every(path => path === folder)
+  const shared = folders.every(path => path === folder)
   // A recursive open can list a child first. Only infer a root if it
   // contains a track itself, or IINA supplied it as the source directory.
   const under = root => root.startsWith("/") &&
@@ -64,7 +66,7 @@ function collectionFor(entries, tags, ids) {
   if (source && !folders.includes(source)) {
     return { title: under(source) ? source.split("/").pop() : basename(source), artist: "" }
   }
-  const name = folder.split("/").pop()
+  const name = folder.split("/").pop() || "Playlist"
   if (!shared && entries.length > 1) {
     return { title: under(folder) ? name : "Playlist", artist: "" }
   }
@@ -88,13 +90,17 @@ function collectionFor(entries, tags, ids) {
 
   const fields = ids.map(id => known.get(id).tags)
   const album = fields[0]?.album
-  if (album && fields.every(row => row?.album === album)) {
+  const commonAlbum = album && fields.every(row => row?.album === album)
+  const untaggedAlbum = !albums.size && fields.every(row => row && !row.album)
+  if (commonAlbum || untaggedAlbum) {
     const hasAlbumArtist = fields.some(row => albumArtist(row))
     const creditFor = row => hasAlbumArtist ? albumArtist(row) : row.artist || ""
     const credit = creditFor(fields[0]).trim()
     const consistent = credit && !compilation(tags, artist) && fields.every(row =>
       !compilation(row, credit) && creditFor(row).trim().toLowerCase() === credit.toLowerCase())
-    return { title: album, artist: consistent ? credit : "" }
+    if (commonAlbum || !name.includes(" - ")) {
+      return { title: album || name, artist: consistent ? credit : "" }
+    }
   }
 
   const firstKey = ids[0]
@@ -248,8 +254,12 @@ function scan(loadMetadata = false) {
     }
   })
 
+  // A replacement can keep the same row index. Send an opaque token so the
+  // view can reset scrolling and seeking without receiving the file path.
+  const trackToken = catalog && catalog.ids[catalog.current] === ids[current]
+    ? catalog.trackToken : revision + 1
   const data = {
-    current, collection: collection.title, collectionArtist: collection.artist,
+    current, trackToken, collection: collection.title.trim() || "Playlist", collectionArtist: collection.artist,
     title: title || tracks[current].title, artist: tags.artist || collection.artist, tracks
   }
   const json = JSON.stringify(data)
@@ -257,7 +267,7 @@ function scan(loadMetadata = false) {
     revision++
     // IINA 1.5.2 embeds messages in a JavaScript template literal. Encode
     // arbitrary titles before crossing that bridge, including $ and backticks.
-    catalog = { json, ids, current, encoded: encodeURIComponent(json) }
+    catalog = { json, ids, current, trackToken, encoded: encodeURIComponent(json) }
   }
   lastScan = Date.now()
   return true
@@ -265,6 +275,15 @@ function scan(loadMetadata = false) {
 
 function sync(request) {
   if (!active || !audioWindow.isOpen()) return
+  // IINA may present Music Mode after file-loaded. Raise the existing
+  // window once on a later heartbeat, dropping stale requests.
+  if (foregroundSince !== null) {
+    const age = Date.now() - foregroundSince
+    if (age >= 250) {
+      foregroundSince = null
+      if (age <= 1000 && isAudio(mpv.getNative("track-list"))) audioWindow.open()
+    }
+  }
   if (!catalog || pending || Date.now() - lastScan >= 1500 ||
       catalog.current !== mpv.getNumber("playlist-pos")) {
     if (!isAudio(mpv.getNative("track-list")) || !scan(true)) return
@@ -329,7 +348,16 @@ event.on("iina.file-loaded", () => {
 
   lastScan = 0
   // Keep the same window across tracks. Respect manual dismissal.
-  if (active) return
+  if (active) {
+    if (catalog && audioWindow.isOpen()) {
+      // Only a complete playlist replacement gets another foreground request.
+      const entries = mpv.getNative("playlist")
+      if (Array.isArray(entries) && entries.length && !playlistKeys(entries).some(id => known.has(id))) {
+        foregroundSince = Date.now()
+      }
+    }
+    return
+  }
   active = true
   if (!initialized) {
     audioWindow.loadFile("player.html")
@@ -340,4 +368,5 @@ event.on("iina.file-loaded", () => {
     initialized = true
   }
   audioWindow.open()
+  foregroundSince = Date.now()
 })

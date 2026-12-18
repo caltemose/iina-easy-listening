@@ -65,11 +65,56 @@ test("review bundle restricts manifest and privileged API use", () => {
   assert.deepEqual(development.permissions, [])
   assert.deepEqual(manifest.permissions, ["file-system"])
   assert.notEqual(manifest.identifier, development.identifier)
-  assert.equal(Object.keys(files).length, 14)
+  assert.equal(Object.keys(files).length, 17)
   const code = [files["main.js"], files["player.js"], files["player.html"]].join("\n")
   assert.equal(code.match(/\biina\.file\b(?!-loaded)/g)?.length, 1)
   assert.match(code, /iina\.file\.handle\(path, "read"\)/)
   assert.doesNotMatch(code, /\b(?:utils|http(?!-equiv)|ws|fetch|XMLHttpRequest|WebSocket|localStorage|indexedDB|eval)\b|require\s*\(|mpv\.(?:command|set)\b|handle\.(?:write|readToEnd)\b/)
+})
+
+test("both packages include the full license and a single copyright notice", () => {
+  const licensePath = require("node:path").join(__dirname, "../LICENSE")
+  const license = require("node:fs").readFileSync(licensePath, "utf8")
+  for (const channel of ["review", "release"]) {
+    const files = snapshot(channel)
+    assert.equal(files.LICENSE, license)
+    assert.equal(JSON.parse(files["Info.json"]).author.name, "Chad Altemose")
+    assert.match(files.NOTICE, /Copyright © 2026 Chad Altemose/)
+    assert.match(files.NOTICE, /GPL-3\.0-only/)
+    for (const [name, contents] of Object.entries(files)) {
+      if (name !== "NOTICE") assert.doesNotMatch(contents, /Copyright © 2026 Chad Altemose/, name)
+    }
+  }
+})
+
+test("release has a distinct identity and the same code and permissions as review", () => {
+  const review = snapshot()
+  const release = snapshot("release")
+  const manifest = JSON.parse(release["Info.json"])
+  assert.deepEqual(manifest, {
+    ...JSON.parse(review["Info.json"]),
+    identifier: "io.github.caltemose.iina-custom-audio",
+    name: "Custom Audio"
+  })
+  assert.equal(manifest.version, development.version)
+  assert.deepEqual(release, { ...review, "Info.json": release["Info.json"] })
+  assert.throws(() => snapshot("other"), /Unknown package channel/)
+})
+
+test("all three variants identify the source and use the bundled offline Help page", () => {
+  const files = snapshot()
+  const review = JSON.parse(files["Info.json"])
+  const release = JSON.parse(snapshot("release")["Info.json"])
+  for (const [info, suffix, label] of [[development, ".dev", " Dev"], [review, ".review", " Review"], [release, "", ""]]) {
+    assert.equal(info.identifier, "io.github.caltemose.iina-custom-audio" + suffix)
+    assert.equal(info.name, "Custom Audio" + label)
+    assert.equal(info.ghRepo, "caltemose/iina-custom-audio")
+    assert.equal(info.ghVersion, undefined)
+    assert.equal(info.preferencesPage, undefined)
+    assert.equal(info.helpPage, "help.html")
+    assert.match(files[info.helpPage], /Custom Audio/)
+    assert.doesNotMatch(files[info.helpPage], /<script|<iframe|https?:|\bsrc\s*=/i)
+  }
 })
 
 test("MP3 checks identity before opening and closes even when size or audio is invalid", () => {

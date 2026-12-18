@@ -111,7 +111,8 @@ function connect(ui, document, review) {
     },
     standaloneWindow: {
       loadFile() {}, setFrame() {}, setProperty() {},
-      open() { visible = true }, close() { visible = false }, isOpen() { return visible },
+      open() { visible = true; ui.opens = (ui.opens || 0) + 1 },
+      close() { visible = false }, isOpen() { return visible },
       onMessage(name, fn) { host[name] = fn },
       postMessage(name, data) {
         assert.doesNotMatch(JSON.stringify(data), /[`$]/)
@@ -124,7 +125,7 @@ function connect(ui, document, review) {
   events["iina.file-loaded"]()
   vm.runInNewContext(read("player.js"), {
     document, ResizeObserver: class { observe() {} },
-    setInterval(fn) { ui.sync = () => { now += 250; fn() } },
+    setInterval(fn) { ui.sync = (ms = 250) => { now += ms; fn() } },
     iina: {
       onMessage(name, fn) { web[name] = fn },
       postMessage(name, data) { host[name](copy(data)) }
@@ -133,6 +134,40 @@ function connect(ui, document, review) {
   Object.defineProperty(ui, "rows", { get: () => ui.ol.children.map(item => item.children[0]) })
   return Object.assign(ui, { p, change, close: () => iina.standaloneWindow.close() })
 }
+
+test("raise Audio once after opening or replacing a collection, never on advance or append", () => {
+  const ui = player()
+  assert.equal(ui.opens, 1)
+  ui.sync()
+  assert.equal(ui.opens, 2)
+  ui.change(7)
+  ui.sync()
+  ui.p.playlist.push({ id: 8, filename: "Collection/Extra.wav" })
+  ui.change(8)
+  ui.sync()
+  assert.equal(ui.opens, 2)
+  ui.p.playlist = [{ id: 9, filename: "Other/Song.wav" }]
+  ui.change(0)
+  ui.sync()
+  ui.sync()
+  assert.equal(ui.opens, 3)
+})
+
+test("a late heartbeat, dismissal or video cannot raise Audio", () => {
+  const late = player()
+  late.sync(1500)
+  late.sync()
+  assert.equal(late.opens, 1)
+  const closed = player()
+  closed.close()
+  closed.change(7)
+  closed.sync()
+  assert.equal(closed.opens, 1)
+  const video = player()
+  video.p["track-list"].push({ type: "video" })
+  video.sync()
+  assert.equal(video.opens, 1)
+})
 
 test("pause, resume and mute follow both native and custom controls", () => {
   const ui = player()
@@ -149,6 +184,39 @@ test("pause, resume and mute follow both native and custom controls", () => {
   ui.sync()
   assert.equal(ui["#play img"].alt, "Play")
   assert.equal(ui["#mute img"].src, "assets/icons/speaker.svg")
+})
+
+test("replacement at the same index reveals the new track and clears the seek preview", () => {
+  const ui = player()
+  const row = ui.rows[6]
+  row.revealed = null
+  ui["#seek"].pointerdown(pointer)
+  ui.p.playlist = ui.p.playlist.map(({ id }) => ({ id, filename: "New/" + id + ".wav" }))
+  ui.change(6)
+  ui.sync()
+  assert.equal(row.revealed, "nearest")
+  assert.equal(ui["#elapsed"].textContent, "00:00")
+  ui["#seek"].pointerup(pointer)
+  assert.equal(ui.p["time-pos"], 0)
+  row.revealed = null
+  ui.p.metadata = { title: "Updated title" }
+  ui.sync(1500)
+  assert.equal(row.revealed, null)
+})
+
+test("rapid changes in a large playlist settle on the last row and Next stops there", () => {
+  const ui = player()
+  const title = "Long title ".repeat(60).trim()
+  ui.p.playlist = Array.from({ length: 1000 }, (_, id) => ({ id, filename: "Set/" + id + ".wav" }))
+  ui.change(0)
+  ui.change(500)
+  ui.change(999)
+  ui.p.metadata = { title }
+  ui.sync()
+  assert.equal(ui.h1.textContent, title)
+  assert.deepEqual(ui.rows.filter(row => row["aria-current"]), [ui.rows[999]])
+  ui["#next"].click()
+  assert.equal(ui.p["playlist-pos"], 999)
 })
 
 test("previous restarts after three seconds, then steps back", () => {
@@ -293,6 +361,19 @@ test("album tags and cleaned filenames are displayed before the second track pla
   assert.equal(ui.h2.textContent, "Record")
   assert.equal(ui[".collection .artist"].textContent, "Band")
   assert.equal(ui.h1.textContent, "Tagged title")
+})
+
+test("collection text falls back to a filename or Playlist without inventing a credit", () => {
+  for (const [files, expected] of [
+    [["/mock/Side.A.wav"], "Side.A"], [[""], "Playlist"], [["a.wav", "b.wav"], "Playlist"]
+  ]) {
+    const ui = player()
+    ui.p.playlist = files.map((filename, id) => ({ id, filename }))
+    ui.change(0)
+    ui.sync()
+    assert.equal(ui.h2.textContent, expected)
+    assert.equal(ui[".collection .artist"].textContent, "")
+  }
 })
 
 test("untagged folder names split without truncating ordinary track titles", () => {
@@ -493,11 +574,12 @@ test("review build shares MP3 artwork across a mixed-format album and respects l
 
 test("MP3 album credit requires agreement across batches when album artist is absent", () => {
   const { join, tag, field, audio } = require("./mp3-fixture")
-  for (const last of ["Band", "Guest", "", "compilation"]) {
+  for (const last of ["Band", "Guest", "", "compilation", "no album"]) {
     const ui = player({ file: { handle(path) {
       const final = path.endsWith("/4.mp3")
-      const artist = final && last !== "compilation" ? last : "Band"
-      const bytes = join(tag(3, field(3, "TALB", "\0Record"), field(3, "TPE1", "\0" + artist),
+      const artist = final && last !== "compilation" && last !== "no album" ? last : "Band"
+      const album = last === "no album" ? [] : [field(3, "TALB", "\0Record")]
+      const bytes = join(tag(3, ...album, field(3, "TPE1", "\0" + artist),
         ...(final && last === "compilation" ? [field(3, "TCMP", [0,49])] : [])), audio)
       let pos
       return {
@@ -511,12 +593,12 @@ test("MP3 album credit requires agreement across batches when album artist is ab
     ui.p.playlist = Array.from({ length: 5 }, (_, id) =>
       ({ id, filename: "/mock/Folder/" + id + ".mp3", "playlist-path": "/mock/Folder/" }))
     ui.change(0)
-    ui.p.metadata = { artist: "Band", album: "Record" }
+    ui.p.metadata = last === "no album" ? { artist: "Band" } : { artist: "Band", album: "Record" }
     ui.sync()
     assert.equal(ui[".collection .artist"].textContent, "")
     ui.sync()
-    assert.equal(ui.h2.textContent, "Record")
-    assert.equal(ui[".collection .artist"].textContent, last === "Band" ? "Band" : "")
+    assert.equal(ui.h2.textContent, last === "no album" ? "Folder" : "Record")
+    assert.equal(ui[".collection .artist"].textContent, last === "Band" || last === "no album" ? "Band" : "")
   }
 })
 
