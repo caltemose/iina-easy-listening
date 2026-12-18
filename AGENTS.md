@@ -1,4 +1,4 @@
-# IINA Custom Audio development
+# Easy Listening for IINA development
 
 ## Access boundaries
 

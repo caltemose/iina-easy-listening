@@ -36,7 +36,7 @@
 
 **Context** — A linked plugin reflects edits immediately. IINA's file-system permission covers more than the metadata reader needs.
 
-**Decision** — Keep the [development manifest](../plugin/Info.json) permission-free. The [packager](../scripts/package.js) creates independent snapshots from an explicit file list, bundles the readers and includes the license and notice. The release uses `io.github.caltemose.iina-custom-audio`. Review and development append `.review` and `.dev` respectively.
+**Decision** — Keep the [development manifest](../plugin/Info.json) permission-free. The [packager](../scripts/package.js) creates independent snapshots from an explicit file list, bundles the readers and includes the license and notice. The release uses `io.github.caltemose.iina-easy-listening`. Review and development append `.review` and `.dev` respectively.
 
 **Consequences** — Only installed snapshots request file access. Rebuild to include edits. Enable one variant at a time. The repository link identifies the source without configuring an update feed.
 

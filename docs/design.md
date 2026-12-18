@@ -1,4 +1,4 @@
-# Custom Audio design
+# Easy Listening design
 
 Give audio playback a dedicated, resizable window with standard macOS controls. Preserve IINA’s normal video behavior.
 

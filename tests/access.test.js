@@ -93,8 +93,8 @@ test("release has a distinct identity and the same code and permissions as revie
   const manifest = JSON.parse(release["Info.json"])
   assert.deepEqual(manifest, {
     ...JSON.parse(review["Info.json"]),
-    identifier: "io.github.caltemose.iina-custom-audio",
-    name: "Custom Audio"
+    identifier: "io.github.caltemose.iina-easy-listening",
+    name: "Easy Listening"
   })
   assert.equal(manifest.version, development.version)
   assert.deepEqual(release, { ...review, "Info.json": release["Info.json"] })
@@ -106,13 +106,13 @@ test("all three variants identify the source and use the bundled offline Help pa
   const review = JSON.parse(files["Info.json"])
   const release = JSON.parse(snapshot("release")["Info.json"])
   for (const [info, suffix, label] of [[development, ".dev", " Dev"], [review, ".review", " Review"], [release, "", ""]]) {
-    assert.equal(info.identifier, "io.github.caltemose.iina-custom-audio" + suffix)
-    assert.equal(info.name, "Custom Audio" + label)
-    assert.equal(info.ghRepo, "caltemose/iina-custom-audio")
+    assert.equal(info.identifier, "io.github.caltemose.iina-easy-listening" + suffix)
+    assert.equal(info.name, "Easy Listening" + label)
+    assert.equal(info.ghRepo, "caltemose/iina-easy-listening")
     assert.equal(info.ghVersion, undefined)
     assert.equal(info.preferencesPage, undefined)
     assert.equal(info.helpPage, "help.html")
-    assert.match(files[info.helpPage], /Custom Audio/)
+    assert.match(files[info.helpPage], /Easy Listening/)
     assert.doesNotMatch(files[info.helpPage], /<script|<iframe|https?:|\bsrc\s*=/i)
   }
 })

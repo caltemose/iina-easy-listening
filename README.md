@@ -1,16 +1,16 @@
-# IINA Custom Audio
+# Easy Listening for IINA
 
-Custom Audio opens a dedicated, resizable player when you play audio in [IINA](https://iina.io/). Browse the track list alongside the album cover, tap a track to play it, or drag to scroll. IINA handles playback and keeps its normal video interface.
+Easy Listening is a dedicated audio player for [IINA](https://iina.io/) with larger text, generous spacing and easy-to-use playback controls. Browse the track list alongside the album cover, tap a track to play it, or drag to scroll. IINA handles playback and keeps its normal video interface.
 
 ## Installation
 
 Tested on macOS with IINA 1.5.2. The plugin uses installed fonts, preferring Roboto Condensed when available.
 
-1. [Build the package](#build-and-test) if you don't already have `CustomAudio-1.0.0.iinaplgz`.
+1. [Build the package](#build-and-test) if you don't already have `EasyListening-1.0.0.iinaplgz`.
 2. Open the archive with IINA and review the [file-system permission](#media-access).
-3. Enable **Custom Audio** in IINA's plugin settings. Keep only one copy enabled.
+3. Enable **Easy Listening** in IINA's plugin settings. Keep only one copy enabled.
 
-**Upgrading from an early build?** Disable **Custom Audio Release**, **Custom Audio Review** and any linked development copy first. The new identifier makes this a separate installation. You can leave the older copies installed.
+**Upgrading from Custom Audio?** Disable any earlier Custom Audio variants and linked development copies first. Easy Listening has a new identifier, so IINA installs it separately.
 
 ## Playback
 
@@ -42,7 +42,7 @@ sh tests/run-tests.sh
 OPENSSL_CONF="$PWD/tests/openssl-test.cnf" TMPDIR="$PWD" node scripts/package.js release
 ```
 
-The build prints the archive path under `dist/`. It packages the current working files without installing anything. Omit `release` to build **Custom Audio Review**. The linked **Custom Audio Dev** copy requests no permissions and relies on IINA for metadata.
+The build prints the archive path under `dist/`. It packages the current working files without installing anything. Omit `release` to build **Easy Listening Review**. The linked **Easy Listening Dev** copy requests no permissions and relies on IINA for metadata.
 
 See the [design specification](docs/design.md), [architecture decisions and integration checks](docs/architecture.md) and [roadmap](ROADMAP.md).
 

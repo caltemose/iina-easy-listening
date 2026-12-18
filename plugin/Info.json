@@ -1,10 +1,10 @@
 {
-  "name": "Custom Audio Dev",
-  "identifier": "io.github.caltemose.iina-custom-audio.dev",
+  "name": "Easy Listening Dev",
+  "identifier": "io.github.caltemose.iina-easy-listening.dev",
   "version": "1.0.0",
   "author": { "name": "Chad Altemose" },
-  "description": "A touch-friendly audio player for IINA with a dedicated window, album artwork and playlist controls.",
-  "ghRepo": "caltemose/iina-custom-audio",
+  "description": "A dedicated audio player with larger text, generous spacing and easy-to-use playback controls.",
+  "ghRepo": "caltemose/iina-easy-listening",
   "helpPage": "help.html",
   "entry": "main.js",
   "permissions": []

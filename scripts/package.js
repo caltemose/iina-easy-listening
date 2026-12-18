@@ -55,7 +55,7 @@ function build(channel) {
   fs.mkdirSync(path.join(content, "assets/icons"), { recursive: true })
   for (const [name, data] of Object.entries(files)) fs.writeFileSync(path.join(content, name), data)
   const version = JSON.parse(files["Info.json"]).version
-  const archive = path.join(dir, channel === "release" ? `CustomAudio-${version}.iinaplgz` : "CustomAudio-Review.iinaplgz")
+  const archive = path.join(dir, channel === "release" ? `EasyListening-${version}.iinaplgz` : "EasyListening-Review.iinaplgz")
   execFileSync("/usr/bin/zip", ["-q", "-X", archive, ...Object.keys(files)], {
     cwd: content, env: { TMPDIR: dir }
   })
